@@ -16,14 +16,7 @@ tags:
 
 在现代 Web 架构中，一个 HTTP 请求很少直接打到业务代码，通常要依次穿过：
 
-```mermaid
-flowchart LR
-    Client["客户端 (浏览器 / curl)"] --> Edge["边界层 (CDN / SLB / WAF)"]
-    Edge --> Proxy["反向代理层 (Nginx / OpenResty)"]
-    Proxy --> Gateway["API 网关层 (SCG / Kong / APISIX)"]
-    Gateway --> Container["Servlet 容器 (Tomcat / Jetty)"]
-    Container --> App["业务框架 (Spring MVC / Controller)"]
-```
+![image-20261201211902835](@/assets/images/image-20261201211902835.png)
 
 每一层都有自己的 URI 解析器、路由匹配规则和安全策略。一旦上下游对同一个请求的理解出现偏差，就会衍生出以下三类高频问题：
 
@@ -65,16 +58,7 @@ location /aaa/ {
 
 当请求进入时，就会出现如下分裂：
 
-```mermaid
-flowchart TD
-    R1["GET /aaa/bbb"] --> N1{"Nginx 匹配规则"}
-    N1 -- "命中精确规则 location = /aaa/bbb" --> B1["直接返回 404 Not Found"]
-
-    R2["GET /aaa/bbb/"] --> N2{"Nginx 匹配规则"}
-    N2 -- "未命中精确规则，落入 location /aaa/" --> P2["转发至后端 Spring MVC"]
-    P2 --> S2["Spring MVC 默认开启 TrailingSlashMatch = true，映射到 /bbb"]
-    S2 --> B2["正常返回业务逻辑"]
-```
+![image-20261201211309697](@/assets/images/image-20261201211309697.png)
 
 **为什么后端会认 `/aaa/bbb/`？**
 
@@ -128,17 +112,9 @@ flowchart TD
    改为 `Accept: */*` ⟹ 返回 403
    
    背后的逻辑：
+   
+   ![image-20261201211353768](@/assets/images/image-20261201211353768.png)
 
-```mermaid
-flowchart TD
-    Req["客户端请求"] --> Outer["外层 Nginx / 边界网关 (无 Server 头，无 nginx 尾注，加第 1 个 Vary)"]
-    Outer -- "Accept 含 text/html (识别为浏览器页面访问)" --> BranchA["直接在外层拦截返回 404，或路由至前端静态站点找不到该路径"]
-    BranchA --> ResA["404 Not Found | 无 Server 头 | 1 个 Vary"]
-
-    Outer -- "Accept: */* (未命中 text/html 规则，识别为 API/接口调用)" --> Inner["转发至内层业务 Nginx / WAF (带 Server: nginx，加自身 Vary)"]
-    Inner --> BranchB["内层拦截请求 (如命中接口鉴权/XSS 防护/访问控制)"]
-    BranchB --> ResB["403 Forbidden | Server: nginx | 2 个 Vary | 含 nginx 尾注"]
-```
 
 **为什么会出现这种现象**
 
@@ -186,22 +162,7 @@ Tomcat 在 `CoyoteAdapter.parsePathParameters()` 中，会遍历 URI 的每一�
 
 在真实环境中，此类的绕过多半是由于不完整修复导致的：
 
-```mermaid
-flowchart TD
-    Req["攻击请求: /api/admin;ab=c/"] --> Fix{"网关的不完整修复"}
-
-    Fix -- "缺陷 1: 正则锚定末尾 matches('.*;[^/]+$')" --> Bypass1["末尾有 '/'，正则不匹配 ⟹ 放行"]
-    Fix -- "缺陷 2: 只检查最后一个 '/' 后的段落" --> Bypass2["lastSegment 为空串，不含 ';' ⟹ 放行"]
-    Fix -- "缺陷 3: 仅剥离分号，未规范化尾斜杠" --> Bypass3["'/api/admin/' != '/api/admin' ⟹ 放行"]
-
-    Bypass1 --> Backend["到达后端 Tomcat + Spring MVC"]
-    Bypass2 --> Backend
-    Bypass3 --> Backend
-
-    Backend --> Step1["Step 1: Tomcat 按段剥离 ';ab=c' ⟹ /api/admin/"]
-    Step1 --> Step2["Step 2: Spring MVC 尾斜杠宽容匹配 ⟹ /api/admin"]
-    Step2 --> Pwn["鉴权被绕过"]
-```
+![image-20261201211417991](@/assets/images/image-20261201211417991.png)
 
 ## 五、结论
 
